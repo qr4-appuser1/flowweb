@@ -107,7 +107,7 @@ class _DynamicLambdaFlowScreenState extends State<DynamicLambdaFlowScreen> {
   List<PipelineFlow> userFlows = [
     PipelineFlow(
       id: 'f1',
-      flowName: 'Purchase Order Flow (Purchase Order)',
+      flowName: 'Purchase Order Flow (Purchase Order) ',
       steps: [availableLambdas[0], availableLambdas[1], availableLambdas[3]], // L1 -> L2 -> L4
     ),
     PipelineFlow(
