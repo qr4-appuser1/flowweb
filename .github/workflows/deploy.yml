@@ -1,0 +1,55 @@
+name: Deploy Flutter Web to S3
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy:
+    name: Build and Deploy
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1. Checkout source code
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # 2. Install Flutter
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      # 3. Check Flutter version
+      - name: Flutter version
+        run: flutter --version
+
+      # 4. Get packages
+      - name: Get dependencies
+        run: flutter pub get
+
+      # 5. Build Flutter Web
+      - name: Build Flutter Web
+        run: flutter build web --release
+
+      # 6. Authenticate to AWS using GitHub OIDC
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ap-south-1
+
+      # 7. Upload build/web to S3
+      - name: Deploy to S3
+        run: |
+          aws s3 sync build/web/ s3://workflow-testing-v1/ --delete
+
+      # 8. Deployment complete
+      - name: Deployment successful
+        run: |
+          echo "Flutter Web deployed successfully!"
