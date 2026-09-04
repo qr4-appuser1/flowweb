@@ -608,11 +608,12 @@ class _CreateFlowBottomSheetState extends State<CreateFlowBottomSheet> {
       _isSaving = true;
     });
 
-    const String postUrl = 'https://5larmjqcek.execute-api.ap-south-1.amazonaws.com/workflow';
+    const String postUrl = 'https://d7np1d9cka.execute-api.ap-south-1.amazonaws.com/saveWorkflow';
     final List<String> workflowSteps = _selectedSequence.map((node) => node.id).toList();
 
     final Map<String, dynamic> payload = {
       "workflow": workflowSteps,
+      "workflow_name": _flowNameController.text,
       "data": {
         "order_id": "PO1001",
       }
