@@ -5,24 +5,31 @@ import 'package:http/http.dart' as http;
 import '../core/colors.dart';
 
 // Model representing an AWS Lambda Function
-// --- Model for AWS Lambda Function ---
+import 'package:flutter/material.dart';
+
 class LambdaNode {
   final String id;
   final String name;
   final String description;
   final IconData icon;
   final Color color;
+  final String executionArn;
 
   LambdaNode({
     required this.id,
     required this.name,
     required this.description,
-    required this.icon,
-    required this.color,
+    this.icon = Icons.bolt_rounded,
+    this.color = const Color(0xFF6366F1),
+    required this.executionArn,
   });
 
-  // Factory constructor to build a LambdaNode from API string response
-  factory factoryFromWorkerName(String workerName, int index) {
+  // Factory constructor to build a LambdaNode dynamically per step
+  factory LambdaNode.fromWorkerName({
+    required String workerName,
+    required int index,
+    required String executionArn,
+  }) {
     final colors = [
       const Color(0xFF6366F1),
       const Color(0xFF0EA5E9),
@@ -45,6 +52,7 @@ class LambdaNode {
       description: 'AWS Lambda execution worker ($workerName)',
       icon: icons[index % icons.length],
       color: colors[index % colors.length],
+      executionArn: executionArn,
     );
   }
 }
@@ -53,46 +61,78 @@ class LambdaNode {
 class PipelineFlow {
   final String id;
   final String flowName;
+  final String stateMachineArn;
+  final String execution_arn;
+  final String? message;
   final List<LambdaNode> steps;
 
   PipelineFlow({
     required this.id,
     required this.flowName,
+    required this.stateMachineArn,
+    required this.execution_arn,
+    this.message,
     required this.steps,
   });
+
+  // Factory parser to convert API workflow JSON into PipelineFlow
+  factory PipelineFlow.fromJson(Map<String, dynamic> json) {
+    final String executionArn = json['execution_arn'] ?? '';
+    final List<dynamic> rawWorkers = json['workflow'] ?? [];
+    final Map<String, dynamic>? dataMap = json['data'];
+    final String poNumber = dataMap?['po_number'] ?? '';
+    final String rawFlowName = (json['workflow_name'] ?? 'WORKFLOW').toString().toUpperCase();
+
+    // Map string worker array into LambdaNode objects
+    List<LambdaNode> parsedSteps = [];
+    for (int i = 0; i < rawWorkers.length; i++) {
+      parsedSteps.add(
+        LambdaNode.fromWorkerName(
+          workerName: rawWorkers[i].toString(),
+          index: i,
+          executionArn: executionArn,
+        ),
+      );
+    }
+
+    return PipelineFlow(
+      id: json['_id'] ?? DateTime.now().millisecondsSinceEpoch.toString(),
+      flowName: poNumber.isNotEmpty ? '$rawFlowName ($poNumber)' : rawFlowName,
+      stateMachineArn: json['state_machine_arn'] ?? '',
+      execution_arn: json['execution_arn'],
+      message: json['message'],
+      steps: parsedSteps,
+    );
+  }
+}
+
+// Master Response Model to parse the root JSON response
+class WorkflowApiResponse {
+  final int statusCode;
+  final String message;
+  final int count;
+  final List<PipelineFlow> workflows;
+
+  WorkflowApiResponse({
+    required this.statusCode,
+    required this.message,
+    required this.count,
+    required this.workflows,
+  });
+
+  factory WorkflowApiResponse.fromJson(Map<String, dynamic> json) {
+    final List<dynamic> rawWorkflows = json['workflows'] ?? [];
+    return WorkflowApiResponse(
+      statusCode: json['statusCode'] ?? 200,
+      message: json['message'] ?? '',
+      count: json['count'] ?? 0,
+      workflows: rawWorkflows.map((item) => PipelineFlow.fromJson(item)).toList(),
+    );
+  }
 }
 
 // Pre-defined available Lambda Functions
-final List<LambdaNode> availableLambdas = [
-  LambdaNode(
-    id: 'lambda1',
-    name: 'Validation & Auth',
-    description: 'Validates payload schema & verifies JWT signature',
-    icon: Icons.verified_user_rounded,
-    color: const Color(0xFF6366F1),
-  ),
-  LambdaNode(
-    id: 'lambda2',
-    name: 'Order Parser',
-    description: 'Parses incoming dynamic payload & converts formats',
-    icon: Icons.transform_rounded,
-    color: const Color(0xFF0EA5E9),
-  ),
-  LambdaNode(
-    id: 'lambda3',
-    name: 'Receipt Generator',
-    description: 'Generates PDF receipt & stores in AWS S3',
-    icon: Icons.receipt_long_rounded,
-    color: const Color(0xFF10B981),
-  ),
-  LambdaNode(
-    id: 'lambda4',
-    name: 'ERP / Database Sync',
-    description: 'Persists records to DynamoDB / Aurora Cluster',
-    icon: Icons.storage_rounded,
-    color: const Color(0xFFF59E0B),
-  ),
-];
+
 
 
 class DynamicLambdaFlowScreen extends StatefulWidget {
@@ -105,18 +145,72 @@ class DynamicLambdaFlowScreen extends StatefulWidget {
 class _DynamicLambdaFlowScreenState extends State<DynamicLambdaFlowScreen> {
   // Pre-loaded User Flows
   List<PipelineFlow> userFlows = [
-    PipelineFlow(
-      id: 'f1',
-      flowName: 'Purchase Order Flow (Purchase Order) ',
-      steps: [availableLambdas[0], availableLambdas[1], availableLambdas[3]], // L1 -> L2 -> L4
-    ),
-    PipelineFlow(
-      id: 'f2',
-      flowName: 'Receipt Flow',
-      steps: [availableLambdas[1], availableLambdas[2]], // L2 -> L3
-    ),
-  ];
 
+  ];
+  // Pre-defined available Lambda workers list
+  final List<LambdaNode> availableLambdas = [
+ 
+  ];
+  bool isLoading = true;
+  String? errorMessage;
+  final String apiUrl = 'https://9eebqcd6zl.execute-api.ap-south-1.amazonaws.com/getWorkFlow?execution_arn=arn:aws:states:ap-south-1:569732152683:execution:MyStateMachine1:f39d6aea-4247-49fe-945b-f5e55d9e9862';
+
+  @override
+  void initState() {
+    super.initState();
+    fetchFlowsFromBackend();
+  }
+
+  Future<void> fetchFlowsFromBackend() async {
+    setState(() {
+      isLoading = true;
+      errorMessage = null;
+    });
+
+    try {
+      final response = await http.get(
+        Uri.parse(apiUrl),
+        headers: {
+          'Content-Type': 'application/json',
+        },
+      );
+
+      if (response.statusCode == 200) {
+        final Map<String, dynamic> parsedJson = jsonDecode(response.body);
+
+        // Parse full payload directly using the WorkflowApiResponse factory
+        final apiResponse = WorkflowApiResponse.fromJson(parsedJson);
+
+        setState(() {
+          userFlows = apiResponse.workflows;
+          isLoading = false;
+        });
+      } else {
+        setState(() {
+          errorMessage = 'Server error: ${response.statusCode}';
+          isLoading = false;
+        });
+      }
+    } catch (e) {
+      setState(() {
+        errorMessage = 'Failed to connect: $e';
+        isLoading = false;
+      });
+    }
+  }
+
+  LambdaNode getLambdaByName(String name, String executionArn, int index) {
+    return availableLambdas.firstWhere(
+          (lambda) =>
+      lambda.name.toLowerCase() == name.toLowerCase() ||
+          lambda.id.toLowerCase() == name.toLowerCase(),
+      orElse: () => LambdaNode.fromWorkerName(
+        workerName: name,
+        index: index,
+        executionArn: executionArn,
+      ),
+    );
+  }
   void _addNewFlow(PipelineFlow newFlow) {
     setState(() {
       userFlows.add(newFlow);
@@ -155,7 +249,9 @@ class _DynamicLambdaFlowScreenState extends State<DynamicLambdaFlowScreen> {
         actions: [
           IconButton(
             icon: const Icon(Icons.flash_on_rounded, color: Colors.amberAccent),
-            onPressed: () {},
+            onPressed: () {
+              fetchFlowsFromBackend();
+            },
           )
         ],
       ),
@@ -193,7 +289,7 @@ class _DynamicLambdaFlowScreenState extends State<DynamicLambdaFlowScreen> {
   }
 }
 
-// Visual Card representing a Pipeline execution path
+
 class FlowCanvasCard extends StatefulWidget {
   final PipelineFlow flow;
   final VoidCallback onDelete;
@@ -238,70 +334,149 @@ class _FlowCanvasCardState extends State<FlowCanvasCard> {
     }
   }
 
-  // Dialog to capture user message payload input
-  void _showAddMessageDialog(BuildContext context, ThemeData theme) {
+
+  void _showAddMessageDialog(BuildContext context, ThemeData theme,String arn) {
     final TextEditingController msgController = TextEditingController(text: 'PO1001');
+    bool isLoading = false;
 
     showDialog(
       context: context,
       builder: (dialogContext) {
-        return AlertDialog(
-          backgroundColor: theme.cardColor,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: Row(
-            children: [
-              Icon(Icons.mark_email_read_rounded, color: theme.colorScheme.primary, size: 22),
-              const SizedBox(width: 8),
-              Text(
-                'Trigger Flow Execution',
-                style: TextStyle(color: theme.colorScheme.onSurface, fontSize: 16, fontWeight: FontWeight.bold),
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              backgroundColor: theme.cardColor,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              title: Row(
+                children: [
+                  Icon(Icons.mark_email_read_rounded, color: theme.colorScheme.primary, size: 22),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Trigger Flow Execution',
+                    style: TextStyle(
+                      color: theme.colorScheme.onSurface,
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ],
               ),
-            ],
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Enter the message payload or Order ID to pass through this AWS pipeline:',
-                style: TextStyle(color: theme.colorScheme.onSurface.withOpacity(0.7), fontSize: 12),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Enter the message payload or Order ID to pass through this AWS pipeline:',
+                    style: TextStyle(
+                      color: theme.colorScheme.onSurface.withOpacity(0.7),
+                      fontSize: 12,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: msgController,
+                    enabled: !isLoading,
+                    style: TextStyle(color: theme.colorScheme.onSurface, fontSize: 13),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                      labelText: 'Payload / Message ID',
+                      labelStyle: const TextStyle(color: slateGray, fontSize: 12),
+                      filled: true,
+                      fillColor: theme.canvasColor,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: BorderSide.none,
+                      ),
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: msgController,
-                style: TextStyle(color: theme.colorScheme.onSurface, fontSize: 13),
-                decoration: InputDecoration(
-                  isDense: true,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                  labelText: 'Payload / Message ID',
-                  labelStyle: const TextStyle(color: slateGray, fontSize: 12),
-                  filled: true,
-                  fillColor: theme.canvasColor,
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+              actions: [
+                TextButton(
+                  onPressed: isLoading ? null : () => Navigator.pop(dialogContext),
+                  child: const Text('Cancel', style: TextStyle(color: slateGray)),
                 ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Cancel', style: TextStyle(color: slateGray)),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: theme.colorScheme.primary,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-              ),
-              onPressed: () {
-                final text = msgController.text.trim();
-                if (text.isNotEmpty) {
-                  Navigator.pop(dialogContext);
-                  _startStepHighlightSequence(text);
-                }
-              },
-              child: const Text('Run Flow', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-            ),
-          ],
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: theme.colorScheme.primary,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                  onPressed: isLoading
+                      ? null
+                      : () async {
+                    final text = msgController.text.trim();
+                    if (text.isEmpty) return;
+
+                    setDialogState(() => isLoading = true);
+                    print(arn);
+                    try {
+                      final response = await http.post(
+                        Uri.parse(
+                          'https://gv4pkr6gie.execute-api.ap-south-1.amazonaws.com/workerFlowMessage',
+                        ),
+                        headers: {'Content-Type': 'application/json'},
+                        body: jsonEncode({
+                          'message': text,
+                          "execution_arn":arn
+                          // Add flow or worker details here if needed by your endpoint:
+                          // 'flow': 'PO Flow',
+                        }),
+                      );
+                      print(response.request);
+
+                      if (response.statusCode == 200 || response.statusCode == 201) {
+                        final responseData = jsonDecode(response.body);
+
+                        // Extract response message safely across both JSON payload structures
+                        final String resMessage = responseData['message'] ?? 'Workflow completed';
+
+                        if (context.mounted) {
+                          Navigator.pop(dialogContext);
+
+                          // Show success banner
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Success: $resMessage'),
+                              backgroundColor: Colors.green,
+                            ),
+                          );
+
+                          // Start UI execution sequence
+                          _startStepHighlightSequence(text);
+                        }
+                      } else {
+                        throw Exception('Server returned status code ${response.statusCode}');
+                      }
+                    } catch (e) {
+                      if (context.mounted) {
+                        setDialogState(() => isLoading = false);
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Execution failed: ${e.toString()}'),
+                            backgroundColor: Colors.redAccent,
+                          ),
+                        );
+                      }
+                    }
+                  },
+                  child: isLoading
+                      ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                      : const Text(
+                    'Run Flow',
+                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ],
+            );
+          },
         );
       },
     );
@@ -368,7 +543,7 @@ class _FlowCanvasCardState extends State<FlowCanvasCard> {
                         color: _isExecuting ? theme.colorScheme.primary : slateGray,
                         size: 20,
                       ),
-                      onPressed: _isExecuting ? null : () => _showAddMessageDialog(context, theme),
+                      onPressed: _isExecuting ? null : () => _showAddMessageDialog(context, theme,widget.flow.execution_arn),
                     ),
                     IconButton(
                       tooltip: 'Delete Pipeline',
@@ -568,17 +743,29 @@ class _CreateFlowBottomSheetState extends State<CreateFlowBottomSheet> {
   Future<void> _fetchLambdaDetails() async {
     const String apiUrl = 'https://h7ltpkz7md.execute-api.ap-south-1.amazonaws.com/fetch_lambda_details';
 
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+
     try {
       final response = await http.get(Uri.parse(apiUrl));
-      print(response);
+
       if (response.statusCode == 200) {
         final Map<String, dynamic> data = json.decode(response.body);
-        print(data);
         final List<dynamic> workers = data['data'] ?? [];
+        print(workers);
 
         setState(() {
           _availableLambdas = workers.asMap().entries.map((entry) {
-            return LambdaNode.factoryFromWorkerName(entry.value.toString(), entry.key);
+            final int index = entry.key;
+            final String workerName = entry.value.toString();
+
+            return LambdaNode.fromWorkerName(
+              workerName: workerName,
+              index: index,
+              executionArn: '', // Empty default as execution ARN comes from pipeline flows
+            );
           }).toList();
           _isLoading = false;
         });
@@ -590,7 +777,7 @@ class _CreateFlowBottomSheetState extends State<CreateFlowBottomSheet> {
       }
     } catch (e) {
       setState(() {
-        _errorMessage = 'Network error: Unable to reach AWS API';
+        _errorMessage = 'Network error: Unable to reach AWS API ($e)';
         _isLoading = false;
       });
     }
@@ -613,7 +800,7 @@ class _CreateFlowBottomSheetState extends State<CreateFlowBottomSheet> {
 
     final Map<String, dynamic> payload = {
       "workflow": workflowSteps,
-      "workflow_name": _flowNameController.text,
+      "workflow_name": _flowNameController.text.trim(),
       "data": {
         "order_id": "PO1001",
       }
@@ -625,6 +812,7 @@ class _CreateFlowBottomSheetState extends State<CreateFlowBottomSheet> {
         headers: {'Content-Type': 'application/json'},
         body: json.encode(payload),
       );
+      print(payload);
 
       if (response.statusCode == 200 || response.statusCode == 201) {
         final resData = json.decode(response.body);
@@ -635,8 +823,8 @@ class _CreateFlowBottomSheetState extends State<CreateFlowBottomSheet> {
             _isSaving = false;
             _isPolling = true;
           });
-          // Call GET status endpoint
-          await _pollWorkflowStatus(executionArn);
+          // Start polling loop to give AWS Step Functions time to initialize
+          await _pollWorkflowStatusWithRetry(executionArn, maxRetries: 5);
         } else {
           _finishDeploymentWithoutResult();
         }
@@ -650,51 +838,91 @@ class _CreateFlowBottomSheetState extends State<CreateFlowBottomSheet> {
     }
   }
 
-  Future<void> _pollWorkflowStatus(String executionArn) async {
+  Future<void> _pollWorkflowStatusWithRetry(String executionArn, {int maxRetries = 6}) async {
     final Uri getUri = Uri.parse('https://9eebqcd6zl.execute-api.ap-south-1.amazonaws.com/getWorkFlow')
         .replace(queryParameters: {'executionArn': executionArn});
 
-    try {
-      final response = await http.get(getUri);
-      print("get API ${response.body}");
+    int attempt = 0;
+    bool isCompleted = false;
 
-      if (response.statusCode == 200) {
-        final Map<String, dynamic> data = json.decode(response.body);
+    while (attempt < maxRetries && !isCompleted && mounted) {
+      attempt++;
 
-        setState(() {
-          _executionResult = data;
-          _isPolling = false;
-        });
+      // Delay 2 seconds between checks to give AWS Lambda/Step Functions time to execute
+      await Future.delayed(const Duration(seconds: 2));
 
-        final newFlow = PipelineFlow(
-          id: DateTime.now().millisecondsSinceEpoch.toString(),
-          flowName: _flowNameController.text.trim(),
-          steps: List.from(_selectedSequence),
-        );
-        widget.onSave(newFlow);
-        Navigator.pop(context);
-      } else {
-        _showSnackBar('Failed to fetch status (${response.statusCode})');
-        setState(() => _isPolling = false);
-        Navigator.pop(context);
+      try {
+        final response = await http.get(getUri);
+        debugPrint("Polling Attempt $attempt Response: ${response.body}");
 
+        if (response.statusCode == 200) {
+          final Map<String, dynamic> data = json.decode(response.body);
+
+          final String returnedArn = data['execution_arn'] ?? data['executionArn'] ?? executionArn;
+          final String? executionMessage = data['message'];
+
+          // Ensure both ARN and backend completion message exist before finishing
+          if (returnedArn.isNotEmpty && executionMessage != null && executionMessage.isNotEmpty) {
+            isCompleted = true;
+
+            setState(() {
+              _executionResult = data;
+              _isPolling = false;
+            });
+
+            final String rawName = _flowNameController.text.trim();
+            final String poNumber = data['data']?['po_number'] ?? '';
+            final String formattedFlowName = rawName.isEmpty
+                ? (poNumber.isNotEmpty ? 'PURCHASE_ORDER ($poNumber)' : 'NEW_WORKFLOW')
+                : (poNumber.isNotEmpty ? '${rawName.toUpperCase()} ($poNumber)' : rawName.toUpperCase());
+
+            final newFlow = PipelineFlow(
+              id: data['_id'] ?? DateTime.now().millisecondsSinceEpoch.toString(),
+              flowName: formattedFlowName,
+              stateMachineArn: data['state_machine_arn'] ?? '',
+              message: executionMessage, // Displays "work is completed"
+              execution_arn: returnedArn,
+              steps: List<LambdaNode>.from(_selectedSequence),
+            );
+
+            widget.onSave(newFlow);
+
+            // Show real-time message SnackBar before closing sheet
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text('Workflow Status: $executionMessage'),
+                backgroundColor: const Color(0xFF10B981),
+              ),
+            );
+
+            if (mounted) Navigator.pop(context);
+            return;
+          }
+        }
+      } catch (e) {
+        debugPrint("Polling error on attempt $attempt: $e");
       }
-    } catch (e) {
-      _showSnackBar('Error fetching workflow execution result');
+    }
+
+    // Fallback if execution took longer than maxRetries
+    if (mounted) {
       setState(() => _isPolling = false);
-      Navigator.pop(context);
+      _finishDeploymentWithoutResult();
     }
   }
-
   void _finishDeploymentWithoutResult() {
+    final rawName = _flowNameController.text.trim();
     final newFlow = PipelineFlow(
       id: DateTime.now().millisecondsSinceEpoch.toString(),
-      flowName: _flowNameController.text.trim(),
-      steps: List.from(_selectedSequence),
+      flowName: rawName.isEmpty ? 'NEW_WORKFLOW' : rawName.toUpperCase(),
+      stateMachineArn: '',
+      message: 'Workflow deployed successfully',
+      steps: List<LambdaNode>.from(_selectedSequence), execution_arn: '',
     );
+
     widget.onSave(newFlow);
     _showSnackBar('Workflow deployed successfully!');
-    Navigator.pop(context);
+    if (mounted) Navigator.pop(context);
   }
 
   void _showSnackBar(String text) {
@@ -709,23 +937,7 @@ class _CreateFlowBottomSheetState extends State<CreateFlowBottomSheet> {
     });
   }
 
-  void _saveFlow() {
-    if (_flowNameController.text.trim().isEmpty || _selectedSequence.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter a flow name and add at least one Lambda step')),
-      );
-      return;
-    }
 
-    final newFlow = PipelineFlow(
-      id: DateTime.now().millisecondsSinceEpoch.toString(),
-      flowName: _flowNameController.text.trim(),
-      steps: List.from(_selectedSequence),
-    );
-
-    widget.onSave(newFlow);
-    Navigator.pop(context);
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -928,16 +1140,50 @@ class _CreateFlowBottomSheetState extends State<CreateFlowBottomSheet> {
           const SizedBox(height: 8),
 
           // Save Button
-          SizedBox(
-            width: double.infinity,
-            height: 46,
+          Center(
             child: ElevatedButton(
+              onPressed: (_isSaving || _isPolling) ? null : _saveAndDeployFlow,
               style: ElevatedButton.styleFrom(
                 backgroundColor: const Color(0xFF6366F1),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                disabledBackgroundColor: const Color(0xFF6366F1).withOpacity(0.5),
+                padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 24),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
               ),
-              onPressed: _isSaving ? null : _saveAndDeployFlow,
-              child: const Text('Save & Deploy Pipeline Flow', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontSize: 14)),
+              child: (_isSaving || _isPolling)
+                  ? Row(
+              //  mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: .center,
+                children: [
+                  const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.5,
+                      valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Text(
+                    _isSaving ? 'Deploying...' : 'Executing Workers...',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 14,
+                    ),
+                  ),
+                ],
+              )
+                  : const Text(
+                'Save & Deploy Flow',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 14,
+                ),
+              ),
             ),
           )
         ],
