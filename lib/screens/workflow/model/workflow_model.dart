@@ -7,6 +7,7 @@ class CustomField {
   final String fieldType; // "str" or "num"
   final int displayOrder;
   final bool required;
+  final ItemFieldLogic? logic;
 
   CustomField({
     required this.id,
@@ -15,10 +16,25 @@ class CustomField {
     this.fieldType = 'str',
     this.displayOrder = 1,
     this.required = true,
+    this.logic,
   });
 
   bool get isNumeric => fieldType == 'num' || fieldType == 'number';
-
+  Map<String, dynamic> toAddCustomFieldPayload({
+    required String userId,
+    required String moduleSlug,
+  }) {
+    return {
+      'user_id': userId,
+      'module': moduleSlug,
+      'level': 'items',
+      'field_name': label,
+      'type': fieldType,
+      'display_order': displayOrder,
+      'required': required,
+      if (logic != null) 'logic': logic!.toJson(),
+    };
+  }
   Map<String, dynamic> toJson() => {
     'id': id,
     'label': label,
@@ -26,6 +42,7 @@ class CustomField {
     'type': fieldType,
     'display_order': displayOrder,
     'required': required,
+    if (logic != null) 'logic': logic!.toJson(),
   };
 }
 
@@ -172,4 +189,51 @@ class WorkflowModule {
       uploadedSheets: uploadedSheets ?? this.uploadedSheets,
     );
   }
+}
+
+class ItemCondition {
+  final String field;
+  final String operator; // "EQUALS" or "IN"
+  final dynamic value; // String or List<String>
+
+  ItemCondition({
+    required this.field,
+    required this.operator,
+    required this.value,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'field': field,
+    'operator': operator,
+    'value': value,
+  };
+}
+
+class ItemFieldLogic {
+  final String operation; // "MULTIPLY", "ADD", "SUBTRACT", "DIVIDE"
+  final List<String> targetFields;
+  final ItemCondition? condition;
+
+  ItemFieldLogic({
+    required this.operation,
+    required this.targetFields,
+    this.condition,
+  });
+
+  String get summaryText {
+    final targets = targetFields.join(' × ');
+    if (condition == null) {
+      return '$operation($targets)';
+    }
+    final condVal = condition!.value is List
+        ? '[${(condition!.value as List).join(', ')}]'
+        : '${condition!.value}';
+    return '$operation($targets) when ${condition!.field} ${condition!.operator} $condVal';
+  }
+
+  Map<String, dynamic> toJson() => {
+    'operation': operation,
+    'target_fields': targetFields,
+    if (condition != null) 'condition': condition!.toJson(),
+  };
 }

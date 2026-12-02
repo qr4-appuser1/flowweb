@@ -307,69 +307,324 @@ class CompanyProfileScreen extends GetView<AppController> {
   }
 
 
-  void _showAddManualItemFieldDialog(WorkflowModule module) {
-    final labelCtrl = TextEditingController();
+  void _showAddManualItemFieldDialog(WorkflowModule activeMod) {
+    final existingFieldNames = activeMod.itemFields.map((e) => e.key).toList();
+    final fieldNameCtrl = TextEditingController();
+
+    final targetFieldsCtrl = TextEditingController(
+      text: existingFieldNames.length >= 2
+          ? '${existingFieldNames[0]}, ${existingFieldNames[1]}'
+          : (existingFieldNames.isNotEmpty ? existingFieldNames.first : ''),
+    );
+    final conditionFieldCtrl = TextEditingController(
+      text: existingFieldNames.contains('LOT NO')
+          ? 'LOT NO'
+          : (existingFieldNames.isNotEmpty ? existingFieldNames.first : ''),
+    );
+    final conditionValuesCtrl = TextEditingController(text: 'SC0019');
+    final displayOrderCtrl = TextEditingController(
+      text: '${activeMod.itemFields.length + 1}',
+    );
+
     final fieldType = 'num'.obs;
+    final operation = 'MULTIPLY'.obs;
+    final conditionOperator = 'NONE'.obs; // NONE, EQUALS, IN
+    final isRequired = false.obs;
+
+    void appendTargetField(String key) {
+      final current = targetFieldsCtrl.text
+          .split(',')
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+      if (!current.contains(key)) {
+        current.add(key);
+        targetFieldsCtrl.text = current.join(', ');
+      }
+    }
 
     Get.dialog(
       AlertDialog(
-        title: Text('Add Item Field (${module.name})'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: labelCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Field Name (e.g., TotalKg, NoOfPacks)',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 12),
-            Obx(
-                  () => DropdownButtonFormField<String>(
-                value: fieldType.value,
-                decoration: const InputDecoration(
-                  labelText: 'Field Type',
-                  border: OutlineInputBorder(),
+        title: Text('Add Manual Item Field — ${activeMod.name}'),
+        content: SingleChildScrollView(
+          child: SizedBox(
+            width: 480,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: fieldNameCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Field Name (field_name)',
+                    hintText: 'e.g., TotalWeight, TotalAmount',
+                    border: OutlineInputBorder(),
+                  ),
                 ),
-                items: const [
-                  DropdownMenuItem(value: 'num', child: Text('num (Numeric)')),
-                  DropdownMenuItem(value: 'str', child: Text('str (String)')),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Obx(
+                            () => DropdownButtonFormField<String>(
+                          value: fieldType.value,
+                          decoration: const InputDecoration(
+                            labelText: 'Data Type',
+                            border: OutlineInputBorder(),
+                          ),
+                          items: const [
+                            DropdownMenuItem(value: 'num', child: Text('num')),
+                            DropdownMenuItem(value: 'str', child: Text('str')),
+                          ],
+                          onChanged: (v) {
+                            if (v != null) fieldType.value = v;
+                          },
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: TextField(
+                        controller: displayOrderCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Display Order',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Obx(
+                      () => DropdownButtonFormField<String>(
+                    value: operation.value,
+                    decoration: const InputDecoration(
+                      labelText: 'Row Formula Operation (Excel Row Calc)',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: const [
+                      DropdownMenuItem(
+                          value: 'MULTIPLY', child: Text('MULTIPLY')),
+                      DropdownMenuItem(value: 'ADD', child: Text('ADD')),
+                      DropdownMenuItem(
+                          value: 'SUBTRACT', child: Text('SUBTRACT')),
+                      DropdownMenuItem(value: 'DIVIDE', child: Text('DIVIDE')),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) operation.value = v;
+                    },
+                  ),
+                ),
+                if (existingFieldNames.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Select Target Fields:',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: activeMod.itemFields.map((f) {
+                      return ActionChip(
+                        avatar: const Icon(Icons.add_box_outlined, size: 16),
+                        label: Text('${f.label} (${f.fieldType})'),
+                        onPressed: () => appendTargetField(f.key),
+                      );
+                    }).toList(),
+                  ),
                 ],
-                onChanged: (v) {
-                  if (v != null) fieldType.value = v;
-                },
-              ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: targetFieldsCtrl,
+                  decoration: InputDecoration(
+                    labelText: 'Target Fields (comma-separated)',
+                    border: const OutlineInputBorder(),
+                    suffixIcon: IconButton(
+                      icon: const Icon(Icons.clear),
+                      tooltip: 'Clear Target Fields',
+                      onPressed: () => targetFieldsCtrl.clear(),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Obx(
+                      () => DropdownButtonFormField<String>(
+                    value: conditionOperator.value,
+                    decoration: const InputDecoration(
+                      labelText: 'Row Condition (Optional)',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: const [
+                      DropdownMenuItem(
+                          value: 'NONE', child: Text('No Condition (All Rows)')),
+                      DropdownMenuItem(
+                          value: 'EQUALS',
+                          child: Text('EQUALS (Single Value)')),
+                      DropdownMenuItem(
+                          value: 'IN', child: Text('IN (Multiple Values)')),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) {
+                        conditionOperator.value = v;
+                        if (v == 'IN' &&
+                            conditionValuesCtrl.text.trim() == 'SC0019') {
+                          conditionValuesCtrl.text = 'SC0018, SC0019, SC0149';
+                        } else if (v == 'EQUALS' &&
+                            conditionValuesCtrl.text.contains(',')) {
+                          conditionValuesCtrl.text = 'SC0019';
+                        }
+                      }
+                    },
+                  ),
+                ),
+                Obx(() {
+                  if (conditionOperator.value == 'NONE') {
+                    return const SizedBox.shrink();
+                  }
+                  final isIn = conditionOperator.value == 'IN';
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const SizedBox(height: 12),
+                      if (existingFieldNames.isNotEmpty)
+                        DropdownButtonFormField<String>(
+                          value: existingFieldNames
+                              .contains(conditionFieldCtrl.text.trim())
+                              ? conditionFieldCtrl.text.trim()
+                              : existingFieldNames.first,
+                          decoration: const InputDecoration(
+                            labelText: 'Select Condition Field',
+                            border: OutlineInputBorder(),
+                          ),
+                          items: existingFieldNames
+                              .map((col) => DropdownMenuItem(
+                            value: col,
+                            child: Text(col),
+                          ))
+                              .toList(),
+                          onChanged: (v) {
+                            if (v != null) conditionFieldCtrl.text = v;
+                          },
+                        )
+                      else
+                        TextField(
+                          controller: conditionFieldCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Condition Field (e.g., LOT NO)',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: conditionValuesCtrl,
+                        decoration: InputDecoration(
+                          labelText: isIn
+                              ? 'Condition Values (comma-separated)'
+                              : 'Condition Value',
+                          helperText: isIn
+                              ? 'Example: SC0018, SC0019, SC0149'
+                              : 'Example: SC0019',
+                          border: const OutlineInputBorder(),
+                        ),
+                      ),
+                    ],
+                  );
+                }),
+                const SizedBox(height: 8),
+                Obx(
+                      () => CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Required Field'),
+                    value: isRequired.value,
+                    onChanged: (v) => isRequired.value = v ?? false,
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
         actions: [
           TextButton(onPressed: () => Get.back(), child: const Text('Cancel')),
-          ElevatedButton(
-            onPressed: () {
-              final lbl = labelCtrl.text.trim();
-              if (lbl.isNotEmpty) {
-                controller.addManualCustomField(
-                  module.id,
-                  CustomField(
-                    id: 'fld_${DateTime.now().millisecondsSinceEpoch}',
-                    label: lbl,
-                    key: lbl,
-                    fieldType: fieldType.value,
-                    displayOrder: module.itemFields.length + 1,
-                    required: true,
-                  ),
+          ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.green.shade700,
+              foregroundColor: Colors.white,
+            ),
+            icon: const Icon(Icons.save, size: 16),
+            label: const Text('Save & Sync API'),
+            onPressed: () async {
+              final name = fieldNameCtrl.text.trim();
+              if (name.isEmpty) {
+                Get.snackbar(
+                  'Validation Error',
+                  'Please enter a field name.',
+                  snackPosition: SnackPosition.BOTTOM,
                 );
-                Get.back();
+                return;
               }
+
+              final targets = targetFieldsCtrl.text
+                  .split(',')
+                  .map((s) => s.trim())
+                  .where((s) => s.isNotEmpty)
+                  .toList();
+
+              ItemCondition? cond;
+              final condField = conditionFieldCtrl.text.trim();
+              final rawCondVals = conditionValuesCtrl.text
+                  .split(',')
+                  .map((s) => s.trim())
+                  .where((s) => s.isNotEmpty)
+                  .toList();
+
+              if (conditionOperator.value == 'EQUALS' &&
+                  condField.isNotEmpty &&
+                  rawCondVals.isNotEmpty) {
+                cond = ItemCondition(
+                  field: condField,
+                  operator: 'EQUALS',
+                  value: rawCondVals.first,
+                );
+              } else if (conditionOperator.value == 'IN' &&
+                  condField.isNotEmpty &&
+                  rawCondVals.isNotEmpty) {
+                cond = ItemCondition(
+                  field: condField,
+                  operator: 'IN',
+                  value: rawCondVals,
+                );
+              }
+
+              final newField = CustomField(
+                id: 'item_fld_${DateTime.now().millisecondsSinceEpoch}',
+                label: name,
+                key: name,
+                fieldType: fieldType.value,
+                displayOrder: int.tryParse(displayOrderCtrl.text.trim()) ??
+                    (activeMod.itemFields.length + 1),
+                required: isRequired.value,
+                logic: targets.isNotEmpty
+                    ? ItemFieldLogic(
+                  operation: operation.value,
+                  targetFields: targets,
+                  condition: cond,
+                )
+                    : null,
+              );
+
+              Get.back();
+              await controller.addManualCustomFieldAndSync(
+                activeMod.id,
+                newField,
+              );
             },
-            child: const Text('Add Field'),
           ),
         ],
       ),
     );
-  }
-  void _showAddFooterFormulaDialog(WorkflowModule module) {
+  }  void _showAddFooterFormulaDialog(WorkflowModule module) {
     if (module.itemFields.isEmpty) {
       Get.snackbar(
         'No Item Fields',
@@ -962,6 +1217,20 @@ class CompanyProfileScreen extends GetView<AppController> {
                             ],
                           ),
                         ),
+                        // Chip(
+                        //   avatar: Icon(
+                        //     f.isNumeric ? Icons.numbers : Icons.text_fields,
+                        //     size: 16,
+                        //     color: Colors.amber.shade900,
+                        //   ),
+                        //   label: Text(
+                        //     f.logic != null
+                        //         ? '${f.label} (${f.fieldType}) • ${f.logic!.summaryText}'
+                        //         : '${f.label} (${f.fieldType})',
+                        //   ),
+                        //   backgroundColor: Colors.amber.shade50,
+                        //   side: BorderSide(color: Colors.amber.shade300),
+                        // )
                         ElevatedButton.icon(
                           onPressed: controller.isApiSyncing.value
                               ? null

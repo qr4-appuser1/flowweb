@@ -172,6 +172,34 @@ class WorkflowApiService extends GetxService {
 
   /// 3. Add custom footer field with schema + formula logic:
   /// POST https://592bsyvgni.execute-api.ap-south-1.amazonaws.com/AddCustomField
+  /// Adds a custom item field (including row-wise Excel calculation `logic`):
+  /// POST $_workflowBaseUrl/AddCustomField
+  Future<dynamic> addCustomItemField({
+    required String userId,
+    required String moduleSlug,
+    required CustomField field,
+  }) async {
+    final uri = Uri.parse('$_workflowBaseUrl/CustomFields');
+    final payload = field.toAddCustomFieldPayload(
+      userId: userId,
+      moduleSlug: moduleSlug,
+    );
+
+    print("manual item ${payload}");
+
+    final response = await http.post(
+      uri,
+      headers: await _authHeaders(jsonContent: true),
+      body: jsonEncode(payload),
+    );
+
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return response.body.isNotEmpty ? jsonDecode(response.body) : {'ok': true};
+    } else {
+      throw Exception(
+          'AddCustomItemField failed (${response.statusCode}): ${response.body}');
+    }
+  }
   Future<dynamic> addCustomFooterField({
     required String userId,
     required String moduleSlug,

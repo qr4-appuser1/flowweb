@@ -540,7 +540,90 @@ class AppController extends GetxController {
       );
     }
   }
+  /// Saves manual item field locally and syncs payload with `level: "items"` to `/AddCustomField`.
+  Future<void> addManualCustomFieldAndSync(
+      String moduleId,
+      CustomField field,
+      ) async {
+    final idx = modules.indexWhere((m) => m.id == moduleId);
+    if (idx == -1) return;
+    final mod = modules[idx];
 
+    modules[idx] = mod.copyWith(
+      itemFields: [...mod.itemFields, field],
+    );
+
+    isApiSyncing.value = true;
+    try {
+      await _workflowApi.addCustomItemField(
+        userId: currentUserId,
+        moduleSlug: mod.apiModuleSlug,
+        field: field,
+      );
+      Get.snackbar(
+        'Item Field Saved',
+        'Added "${field.label}" (${field.fieldType}) for ${mod.name}.',
+        snackPosition: SnackPosition.BOTTOM,
+      );
+    } catch (e) {
+      Get.snackbar(
+        'API Sync Warning',
+        'Added locally. API error: ${e.toString().replaceAll('Exception: ', '')}',
+        snackPosition: SnackPosition.BOTTOM,
+      );
+    } finally {
+      isApiSyncing.value = false;
+    }
+  }
+
+  /// Evaluates a row-wise item `logic` rule (like Excel row formulas) on a single item row map.
+  double? evaluateRowFormula(
+      Map<String, dynamic> row,
+      ItemFieldLogic? logic,
+      ) {
+    if (logic == null || logic.targetFields.isEmpty) return null;
+
+    // Evaluate condition if present
+    if (logic.condition != null) {
+      final cond = logic.condition!;
+      final rowCondVal = row[cond.field]?.toString().trim() ?? '';
+      if (cond.operator == 'EQUALS') {
+        if (rowCondVal != cond.value.toString().trim()) return null;
+      } else if (cond.operator == 'IN') {
+        final allowed = cond.value is List
+            ? (cond.value as List).map((e) => e.toString().trim()).toSet()
+            : cond.value
+            .toString()
+            .split(',')
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty)
+            .toSet();
+        if (!allowed.contains(rowCondVal)) return null;
+      }
+    }
+
+    final nums = <double>[];
+    for (final key in logic.targetFields) {
+      final raw = row[key];
+      final val =
+      raw is num ? raw.toDouble() : double.tryParse(raw?.toString().trim() ?? '');
+      if (val == null) return null;
+      nums.add(val);
+    }
+
+    switch (logic.operation.toUpperCase()) {
+      case 'MULTIPLY':
+        return nums.fold(1.0, (a, b) => a! * b);
+      case 'ADD':
+        return nums.fold(0.0, (a, b) => a! + b);
+      case 'SUBTRACT':
+        return nums.skip(1).fold(nums.first, (a, b) => a! - b);
+      case 'DIVIDE':
+        return nums.skip(1).fold(nums.first, (a, b) => b == 0 ? 0.0 : a! / b);
+      default:
+        return null;
+    }
+  }
   /// Adds footer rule locally AND sends payload (schema + formula logic) to POST /AddCustomField
   Future<void> addFooterRuleAndSync(String moduleId, FooterRule rule) async {
     final idx = modules.indexWhere((m) => m.id == moduleId);
